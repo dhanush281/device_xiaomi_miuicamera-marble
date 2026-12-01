@@ -1,0 +1,111 @@
+From a19e0946eb1142becaff33589a66ecbdb1b56ac9 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Tue, 1 Dec 2026 18:04:06 +0530
+Subject: [PATCH] Wait for the rear camera when returning from Google Lens
+
+---
+ smali/com/android/camera/Camera.smali         | 17 +++++
+ .../android/camera/LensCameraHandoff.smali    | 63 +++++++++++++++++++
+ 2 files changed, 80 insertions(+)
+ create mode 100644 smali/com/android/camera/LensCameraHandoff.smali
+
+diff --git a/smali/com/android/camera/Camera.smali b/smali/com/android/camera/Camera.smali
+index 9ae9cdb..9a91939 100644
+--- a/smali/com/android/camera/Camera.smali
++++ b/smali/com/android/camera/Camera.smali
+@@ -11537,6 +11537,23 @@
+ 
+     invoke-super {p0, p1, p2, p3}, Lcom/android/camera/ActivityBase;->onActivityResult(IILandroid/content/Intent;)V
+ 
++    # Lens can finish its activity before its rear-camera session closes.
++    const v0, 0x134b107
++
++    if-ne p1, v0, :lens_result_done
++
++    new-instance v0, Lcom/android/camera/LensCameraHandoff;
++
++    invoke-direct {v0}, Lcom/android/camera/LensCameraHandoff;-><init>()V
++
++    invoke-static {}, Lbd/e;->j()Landroid/os/Handler;
++
++    move-result-object v1
++
++    invoke-virtual {v1, v0}, Landroid/os/Handler;->post(Ljava/lang/Runnable;)Z
++
++    :lens_result_done
++
+     iget-object p3, p0, Lcom/android/camera/Camera;->Y9:Ljava/lang/String;
+ 
+     new-instance v0, Ljava/lang/StringBuilder;
+diff --git a/smali/com/android/camera/LensCameraHandoff.smali b/smali/com/android/camera/LensCameraHandoff.smali
+new file mode 100644
+index 0000000..de44732
+--- /dev/null
++++ b/smali/com/android/camera/LensCameraHandoff.smali
+@@ -0,0 +1,63 @@
++.class final Lcom/android/camera/LensCameraHandoff;
++.super Landroid/hardware/camera2/CameraManager$AvailabilityCallback;
++.implements Ljava/lang/Runnable;
++
++.field private final ready:Ljava/util/concurrent/CountDownLatch;
++
++.method constructor <init>()V
++    .locals 2
++
++    invoke-direct {p0}, Landroid/hardware/camera2/CameraManager$AvailabilityCallback;-><init>()V
++    new-instance v0, Ljava/util/concurrent/CountDownLatch;
++    const/4 v1, 0x1
++    invoke-direct {v0, v1}, Ljava/util/concurrent/CountDownLatch;-><init>(I)V
++    iput-object v0, p0, Lcom/android/camera/LensCameraHandoff;->ready:Ljava/util/concurrent/CountDownLatch;
++    return-void
++.end method
++
++.method public onCameraAvailable(Ljava/lang/String;)V
++    .locals 1
++
++    const-string v0, "0"
++    invoke-virtual {v0, p1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
++    move-result v0
++    if-eqz v0, :done
++    iget-object v0, p0, Lcom/android/camera/LensCameraHandoff;->ready:Ljava/util/concurrent/CountDownLatch;
++    invoke-virtual {v0}, Ljava/util/concurrent/CountDownLatch;->countDown()V
++    :done
++    return-void
++.end method
++
++.method public run()V
++    .locals 5
++
++    # This runs ahead of the open task on MiuiCamera's camera worker.
++    invoke-static {}, Lcom/android/camera/CameraAppImpl;->o()Landroid/content/Context;
++    move-result-object v0
++    const-string v1, "camera"
++    invoke-virtual {v0, v1}, Landroid/content/Context;->getSystemService(Ljava/lang/String;)Ljava/lang/Object;
++    move-result-object v0
++    check-cast v0, Landroid/hardware/camera2/CameraManager;
++    new-instance v1, Landroid/os/Handler;
++    invoke-static {}, Landroid/os/Looper;->getMainLooper()Landroid/os/Looper;
++    move-result-object v2
++    invoke-direct {v1, v2}, Landroid/os/Handler;-><init>(Landroid/os/Looper;)V
++    invoke-virtual {v0, p0, v1}, Landroid/hardware/camera2/CameraManager;->registerAvailabilityCallback(Landroid/hardware/camera2/CameraManager$AvailabilityCallback;Landroid/os/Handler;)V
++    :try_start
++    iget-object v1, p0, Lcom/android/camera/LensCameraHandoff;->ready:Ljava/util/concurrent/CountDownLatch;
++    const-wide/16 v2, 0x7d0
++    sget-object v4, Ljava/util/concurrent/TimeUnit;->MILLISECONDS:Ljava/util/concurrent/TimeUnit;
++    invoke-virtual {v1, v2, v3, v4}, Ljava/util/concurrent/CountDownLatch;->await(JLjava/util/concurrent/TimeUnit;)Z
++    :try_end
++    .catch Ljava/lang/InterruptedException; {:try_start .. :try_end} :interrupted
++    goto :done
++
++    :interrupted
++    move-exception v1
++    invoke-static {}, Ljava/lang/Thread;->currentThread()Ljava/lang/Thread;
++    move-result-object v1
++    invoke-virtual {v1}, Ljava/lang/Thread;->interrupt()V
++    :done
++    invoke-virtual {v0, p0}, Landroid/hardware/camera2/CameraManager;->unregisterAvailabilityCallback(Landroid/hardware/camera2/CameraManager$AvailabilityCallback;)V
++    return-void
++.end method
+-- 
+2.56.1
+
